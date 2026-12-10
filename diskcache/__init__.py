@@ -18,6 +18,13 @@ from .core import (
     UnknownFileWarning,
 )
 from .fanout import FanoutCache
+from .online import (
+    MigrationBusy,
+    MigrationError,
+    OnlineFanoutCache,
+    OnlineShardError,
+    switch_shards,
+)
 from .persistent import Deque, Index
 from .recipes import (
     Averager,
@@ -54,6 +61,10 @@ __all__ = [
     'Index',
     'JSONDisk',
     'Lock',
+    'MigrationBusy',
+    'MigrationError',
+    'OnlineFanoutCache',
+    'OnlineShardError',
     'RLock',
     'ReadTransaction',
     'RescueCache',
@@ -67,6 +78,7 @@ __all__ = [
     'ValueTooLargeError',
     'barrier',
     'memoize_stampede',
+    'switch_shards',
     'throttle',
 ]
 

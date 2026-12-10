@@ -23,6 +23,19 @@ Read the :ref:`FanoutCache tutorial <tutorial-fanoutcache>` for example usage.
    :special-members:
    :exclude-members: __weakref__
 
+OnlineFanoutCache
+-----------------
+
+Read the :ref:`online shard switch guide <online-shard-switch>` for a
+two-process example.
+
+.. autoclass:: diskcache.OnlineFanoutCache
+   :members:
+   :special-members:
+   :exclude-members: __weakref__
+
+.. autofunction:: diskcache.switch_shards
+
 DjangoCache
 -----------
 
