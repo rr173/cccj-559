@@ -12,14 +12,42 @@ Public entry points:
 * :class:`LockTimeout` -- raised when the global write lock cannot be acquired
 """
 
+from .backup import (
+    BackupBusyError,
+    BackupCorruptError,
+    BackupError,
+    BackupManager,
+    BackupNotFoundError,
+    BackupPoint,
+    BackupTargetError,
+    backup_full,
+    backup_incremental,
+    list_backup_points,
+    list_backups,
+    restore,
+    restore_backup,
+)
 from .cache import Transaction, TransactionalFanoutCache
 from .lock import LockTimeout, ProcessLock
 
 __all__ = [
+    'BackupBusyError',
+    'BackupCorruptError',
+    'BackupError',
+    'BackupManager',
+    'BackupNotFoundError',
+    'BackupPoint',
+    'BackupTargetError',
+    'LockTimeout',
+    'ProcessLock',
     'Transaction',
     'TransactionalFanoutCache',
-    'ProcessLock',
-    'LockTimeout',
+    'backup_full',
+    'backup_incremental',
+    'list_backup_points',
+    'list_backups',
+    'restore',
+    'restore_backup',
 ]
 
-__version__ = '1.0.0'
+__version__ = '1.1.0'

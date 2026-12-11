@@ -108,6 +108,79 @@ with cache.transact():
   在事务内 `get` 后 `set` 回新值即可，整个读改写仍在同一可恢复事务内。
 - 完整示例见 `examples/usage_example.py`。
 
+## 全量 / 增量备份与按备份点重建
+
+备份盘空间有限，值班员需要在源缓存持续被多个进程改写时另存一份数据，并且
+能从备份目录里的任意一个**已完成**备份点重建该时点的全部键和字节。接口：
+
+```python
+from fanout_txn import TransactionalFanoutCache, restore_backup
+
+cache = TransactionalFanoutCache('/data/cache', shards=8)
+
+full = cache.backup_full('/mnt/backup')            # 全量备份点
+...
+incr = cache.backup_incremental('/mnt/backup')     # 后续增量备份点
+
+cache.list_backups('/mnt/backup')                  # 已完成备份点 id（时间序）
+for point in cache.list_backup_points('/mnt/backup'):
+    print(point.id, point.kind, point.key_count)
+
+# 在接触不到源缓存的机器上，仅凭备份目录重建任意一个备份点：
+restore_backup('/mnt/backup', '/data/rebuild',
+               point=incr.id)                      # 省略 point 则取最新
+```
+
+模块级函数 `fanout_txn.backup_full(cache, dir)`、`backup_incremental`、
+`list_backups`、`list_backup_points`、`restore_backup` 与
+`BackupManager(cache, dir)` 等价；`backup_incremental` 也可用
+`base=<某个备份点>` 显式记录基准。`restore_backup(..., overwrite=True)`
+用于覆盖非空目标目录，`shards=` 可指定重建缓存的分片数（默认沿用源缓存）。
+
+### 一致性协议
+
+快照只在**全局写锁**内取，且只占用元数据阶段，随后释放锁；真正的字节复制在
+锁外进行，写入进程可继续提交事务：
+
+1. 取全局锁（与事务、单键写共用同一把 `flock`）——因此不会看到事务只应用了
+   一半的分片状态；
+2. 先做协调器恢复：崩溃遗留的 `committed` 事务被重放到完整后态，`pending`
+   事务被丢弃，缓存处于一个干净的完整提交点；
+3. 对每个分片开启一个 SQLite 读事务，读出 `Cache` 行，并把行引用的值文件
+   **硬链接**到缓存内的私有暂存目录（diskcache 的值文件一经写入即不可变，
+   覆盖写会生成新文件名；硬链接保证后续 cull/删除不影响这份快照字节）；
+4. 释放锁，之后在锁外读取暂存副本。
+
+两份备份可以在不同提交点开始、交错完成：每份清单记录的是**它自己开始取快照
+时**的完整视图（含全部键），而不是"基准清单 + 差异"。清单里的值以 SHA-256
+内容寻址引用 `blobs/`；已存在的 blob 不会重写，所以后续备份的增量开销只与
+实际变化的字节数成正比。
+
+备份目录布局与原子性：
+
+```
+<backup-dir>/
+├── blobs/<xx>/<sha256>          # 不可变、内容寻址的值字节
+├── points/<point-id>.point.json # 每个已完成的备份点一份清单
+└── tmp/                         # 仅备份进行中存在，可安全忽略
+```
+
+每个 blob 先写入 `tmp/`、fsync、再 rename 到最终名；全部 blob 落盘后才用
+fsync + rename 原子发布清单。因此：
+
+- 备份进程在任意时刻被 SIGKILL：没有清单，**该次备份不构成恢复点**，此前
+  已完成的备份点不受影响；
+- 有清单的备份点一定完整，可在没有源缓存的机器上重建；
+- 清单列出该时点的**全部**键：两次备份之间被删除的键不会出现在后一份清单
+  里，恢复到后一个备份点时该键缺失；
+- 源缓存若在事务返回结果前退出（留下 `pending` 或部分应用的 `committed`
+  日志），备份前会先恢复，所有此前已确认的事务都会保留；结果未知的事务在
+  备份里要么全有、要么全无，与该备份点的源缓存一致。
+
+清单里还会记录每个键的原始类型（`bytes` / `str` / `int` / `float` /
+pickle 对象）、tag 和分片数，重建值保持字节级一致。为了拿到同一提交点，
+快照阶段会短暂持锁；值字节的散列与复制都在锁外完成。
+
 ## 验证方式（可重复的进程中断场景）
 
 测试不依赖第三方框架，使用标准库；worker 以 `python3 -I` 运行。
@@ -116,9 +189,26 @@ with cache.transact():
 # 1) 主测试套件：真实 SIGKILL + 重开恢复 + 多进程并发 + 多线程 + 嵌套
 python3 -I fanout_txn/tests/test_recovery.py
 
-# 2) 对照实验：原生 FanoutCache.transact() 在同样中断点产生混合状态
+# 2) 备份套件：空间预算、删除、交错备份、崩溃备份、源缓存崩溃后备份
+python3 -I fanout_txn/tests/test_backup.py
+
+# 3) 对照实验：原生 FanoutCache.transact() 在同样中断点产生混合状态
 python3 -I fanout_txn/tests/demo_plain_fanout_failure.py
 ```
+
+备份套件 `test_backup.py` 覆盖：
+
+- 64 个键（分布在全部 8 个分片上）全量备份后，一笔事务替换 2 个 1 MiB 值、
+  删除 1 个键；第二次备份完成后整个备份目录净增 < 3 MiB（预算 6 MiB）；
+- 两个备份点分别独立恢复到全新目录，未改动的 61 个键字节完全一致，被删除的
+  键只在前一个备份点里存在；
+- 两个备份交错开始（慢备份先取快照、后完成）：各自保留自己开始时的视图；
+- 备份进行期间多个进程持续提交跨分片事务、另有进程做存储整理（cull）：
+  每个完成的备份点里都不存在被拆开的半笔事务；
+- 备份进程在三个持久化阶段被 SIGKILL：不发布新备份点，已有备份点照常恢复；
+- 源缓存中一笔已确认事务只应用了部分分片就被杀死：重开后备份仍包含全部已
+  确认事务，该崩溃事务要么全有要么全无；
+- 非空目标目录需 `overwrite=True`，未知备份点 id 被拒绝。
 
 主套件覆盖的中断点（事务覆盖 5 个分片）：
 

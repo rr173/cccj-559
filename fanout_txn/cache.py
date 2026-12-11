@@ -360,6 +360,41 @@ class TransactionalFanoutCache:
         if hook is not None:
             hook(*args)
 
+    # ------------------------------------------------------------- backups
+    def backup_full(self, backup_dir):
+        """Create a full backup point of this cache in ``backup_dir``.
+
+        See :func:`fanout_txn.backup.backup_full`.
+        """
+        from .backup import backup_full
+        return backup_full(self, backup_dir)
+
+    def backup_incremental(self, backup_dir, base=None):
+        """Create an incremental backup point in ``backup_dir``.
+
+        See :func:`fanout_txn.backup.backup_incremental`.
+        """
+        from .backup import backup_incremental
+        return backup_incremental(self, backup_dir, base=base)
+
+    def list_backups(self, backup_dir):
+        """Return completed backup point ids, oldest first."""
+        from .backup import list_backups
+        return list_backups(backup_dir)
+
+    @staticmethod
+    def restore_backup(backup_dir, destination, point=None, overwrite=False,
+                       shards=None):
+        """Rebuild ``destination`` from a completed backup point.
+
+        See :func:`fanout_txn.backup.restore_backup`.
+        """
+        from .backup import restore_backup
+        return restore_backup(
+            backup_dir, destination, point=point, overwrite=overwrite,
+            shards=shards,
+        )
+
     # ---------------------------------------------------------- public writes
     def transact(self):
         """Context manager for a recoverable cross-shard transaction.
